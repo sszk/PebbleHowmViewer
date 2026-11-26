@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble Howm Viewer</title>
+<style>
+  :root { color-scheme: light dark; font: 17px system-ui, sans-serif; }
+  body { max-width: 32rem; margin: 0 auto; padding: 1.25rem; }
+  h1 { font-size: 1.25rem; }
+  button { font: inherit; padding: .65rem; display: block; margin: .75rem 0; }
+</style>
+<h1 id="title">Howm folder</h1>
+<p id="status" role="status"></p>
+<button id="pick" disabled>Choose folder</button>
+<button id="clear" disabled>Revoke access</button>
+<script>
+  const ja = /^ja\b/i.test(navigator.language);
+  document.documentElement.lang = ja ? 'ja' : 'en';
+  const title = document.getElementById('title');
+  const pick = document.getElementById('pick');
+  const clear = document.getElementById('clear');
+  const status = document.getElementById('status');
+  const tr = (en, jp) => ja ? jp : en;
+  title.textContent = tr('Howm folder', 'Howm フォルダー');
+  pick.textContent = tr('Choose folder', 'フォルダーを選択');
+  clear.textContent = tr('Revoke access', 'アクセス権を解除');
+  let configured = false;
+  async function run(operation) {
+    pick.disabled = clear.disabled = true;
+    try {
+      if (operation) await operation();
+      const reply = await Pebble.sendMessage('plugin', {type: 'status'});
+      configured = reply.configured || (await Pebble.fileSystem.grants()).length > 0;
+      status.textContent = reply.configured ? reply.name || tr('Access unavailable. Choose again.', 'アクセスできません。再選択してください。') :
+        tr('Choose the Howm folder in iCloud Drive.', 'iCloud Drive の Howm フォルダーを選んでください。');
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent =
+        tr('Could not update folder access.', 'フォルダーのアクセス権を更新できませんでした。');
+    } finally {
+      pick.disabled = false;
+      clear.disabled = !configured;
+    }
+  }
+  async function configure(message) {
+    const reply = await Pebble.sendMessage('plugin', message);
+    if (!reply.ok) throw new Error('Folder update failed');
+    try { await Pebble.sendMessage('pkjs', {type: 'reset'}); } catch (_) {}
+    for (const grant of await Pebble.fileSystem.grants()) {
+      if (grant.id !== message.id) await Pebble.fileSystem.revoke(grant.id);
+    }
+  }
+  pick.onclick = () => run(async () => {
+    const folder = await Pebble.showDirectoryPicker({mode: 'read'});
+    await configure({type: 'set', id: folder.id});
+  });
+  clear.onclick = () => run(() => configure({type: 'clear'}));
+  Pebble.addEventListener('ready', event => {
+    if (event.target === 'plugin') run();
+  });
+</script>
+</html>
