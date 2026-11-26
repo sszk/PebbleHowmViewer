@@ -2,6 +2,8 @@
 #include <string.h>
 
 enum { PAGES = 3, BLOCK_SIZE = 951, ROW_SIZE = 201, HEADER = 42 };
+enum { TEXT_STANDARD, TEXT_LARGE, TEXT_EXTRA_LARGE, TEXT_SIZE_COUNT };
+enum { PERSIST_TEXT_SIZE = 1 };
 
 typedef struct {
   char text[BLOCK_SIZE];
@@ -13,6 +15,7 @@ static Window *window;
 static Layer *header, *content;
 static Page pages[PAGES];
 static int tab, target_block;
+static int text_size = TEXT_LARGE;
 static bool pending, refresh, bottom, opened;
 static uint32_t request_id;
 static int retries, packets, expected, received;
@@ -48,10 +51,12 @@ static int inset(void) {
 }
 
 static GFont row_font(char type) {
-  if (type == 'B' || type == 'E') return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  if (type == 'M') return fonts_get_system_font(FONT_KEY_GOTHIC_14);
-  if (type == 'C') return fonts_get_system_font(FONT_KEY_GOTHIC_14);
-  return fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  static const char *const regular[] = { FONT_KEY_GOTHIC_18, FONT_KEY_GOTHIC_24, FONT_KEY_GOTHIC_28 };
+  static const char *const bold[] = { FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_GOTHIC_24_BOLD, FONT_KEY_GOTHIC_28_BOLD };
+  static const char *const secondary[] = { FONT_KEY_GOTHIC_14, FONT_KEY_GOTHIC_18, FONT_KEY_GOTHIC_24 };
+  if (type == 'B' || type == 'E') return fonts_get_system_font(bold[text_size]);
+  if (type == 'M' || type == 'C') return fonts_get_system_font(secondary[text_size]);
+  return fonts_get_system_font(regular[text_size]);
 }
 
 static int rows(Page *page, int width, int viewport, GContext *ctx) {
@@ -95,7 +100,7 @@ static void draw_header(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, titles[tab], row_font('B'), GRect(left, 1, width - 2 * left, 23),
+  graphics_draw_text(ctx, titles[tab], fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(left, 1, width - 2 * left, 23),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   if (pending) {
     snprintf(line, sizeof(line), "Loading...");
@@ -109,7 +114,7 @@ static void draw_header(Layer *layer, GContext *ctx) {
   } else {
     line[0] = 0;
   }
-  graphics_draw_text(ctx, line, row_font('M'), GRect(left, 22, width - 2 * left, 18),
+  graphics_draw_text(ctx, line, fonts_get_system_font(FONT_KEY_GOTHIC_14), GRect(left, 22, width - 2 * left, 18),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -132,9 +137,31 @@ static void redraw(void) {
   layer_mark_dirty(content);
 }
 
-static int max_offset(void) {
-  int max = pages[tab].height - layer_get_bounds(content).size.h;
+static int max_offset(const Page *page) {
+  int max = page->height - layer_get_bounds(content).size.h;
   return max > 0 ? max : 0;
+}
+
+static int measure_page(Page *page) {
+  GRect bounds = layer_get_bounds(content);
+  return rows(page, bounds.size.w - 2 * inset(), bounds.size.h, NULL);
+}
+
+static bool valid_text_size(int size) {
+  return size >= TEXT_STANDARD && size < TEXT_SIZE_COUNT;
+}
+
+static void apply_text_size(int size) {
+  if (!valid_text_size(size) || size == text_size) return;
+  text_size = size;
+  persist_write_int(PERSIST_TEXT_SIZE, text_size);
+  for (int i = 0; i < PAGES; ++i) {
+    Page *page = &pages[i];
+    int old_max = max_offset(page);
+    page->height = measure_page(page);
+    page->offset = old_max ? page->offset * max_offset(page) / old_max : 0;
+  }
+  redraw();
 }
 
 static void transmit(void);
@@ -198,6 +225,9 @@ static bool number(DictionaryIterator *message, uint32_t key, int *result) {
 }
 
 static void inbox(DictionaryIterator *message, void *context) {
+  int size;
+  bool has_size = number(message, MESSAGE_KEY_TextSize, &size);
+  if (has_size && !dict_find(message, MESSAGE_KEY_Request)) apply_text_size(size);
   if (dict_find(message, MESSAGE_KEY_Reset)) {
     memset(pages, 0, sizeof(pages));
     fetch(0, true, false);
@@ -236,6 +266,7 @@ static void inbox(DictionaryIterator *message, void *context) {
   }
   pending = false;
   cancel_timer();
+  if (has_size) apply_text_size(size);
   if (status >= 1 && status <= 3) memset(pages, 0, sizeof(pages));
   Page *current = &pages[tab];
   current->status = status;
@@ -245,9 +276,8 @@ static void inbox(DictionaryIterator *message, void *context) {
     current->block = block;
     current->total = total;
     memcpy(current->text, incoming, received + 1);
-    GRect bounds = layer_get_bounds(content);
-    current->height = rows(current, bounds.size.w - 2 * inset(), bounds.size.h, NULL);
-    int max = max_offset();
+    current->height = measure_page(current);
+    int max = max_offset(current);
     current->offset = bottom || previous_offset > max ? max : previous_offset;
   } else if (current->stamp) {
     current->status += 5;
@@ -257,7 +287,7 @@ static void inbox(DictionaryIterator *message, void *context) {
 
 static void scroll(int direction) {
   Page *page = &pages[tab];
-  int max = max_offset();
+  int max = max_offset(page);
   if (direction > 0 && page->offset < max) {
     page->offset += 25;
     if (page->offset > max) page->offset = max;
@@ -288,6 +318,10 @@ static void clicks(void *context) {
 }
 
 int main(void) {
+  if (persist_exists(PERSIST_TEXT_SIZE)) {
+    int saved_size = persist_read_int(PERSIST_TEXT_SIZE);
+    if (valid_text_size(saved_size)) text_size = saved_size;
+  }
   window = window_create();
   window_set_background_color(window, GColorWhite);
   window_set_click_config_provider(window, clicks);

@@ -8,11 +8,22 @@
   body { max-width: 32rem; margin: 0 auto; padding: 1.25rem; }
   h1 { font-size: 1.25rem; }
   button { font: inherit; padding: .65rem; display: block; margin: .75rem 0; }
+  select { font: inherit; padding: .45rem; }
+  section { margin-top: 1.5rem; }
 </style>
 <h1 id="title">Howm folder</h1>
 <p id="status" role="status"></p>
 <button id="pick" disabled>Choose folder</button>
 <button id="clear" disabled>Revoke access</button>
+<section>
+  <label id="size-label" for="text-size">Watch text size</label>
+  <select id="text-size" disabled>
+    <option value="0">Standard</option>
+    <option value="1" selected>Large</option>
+    <option value="2">Extra large</option>
+  </select>
+  <p id="size-status" role="status"></p>
+</section>
 <script>
   const ja = /^ja\b/i.test(navigator.language);
   document.documentElement.lang = ja ? 'ja' : 'en';
@@ -20,10 +31,49 @@
   const pick = document.getElementById('pick');
   const clear = document.getElementById('clear');
   const status = document.getElementById('status');
+  const textSize = document.getElementById('text-size');
+  const sizeStatus = document.getElementById('size-status');
   const tr = (en, jp) => ja ? jp : en;
   title.textContent = tr('Howm folder', 'Howm フォルダー');
   pick.textContent = tr('Choose folder', 'フォルダーを選択');
   clear.textContent = tr('Revoke access', 'アクセス権を解除');
+  document.getElementById('size-label').textContent = tr('Watch text size', 'ウォッチの文字サイズ');
+  if (ja) ['標準', '大', '特大'].forEach((label, index) => {
+    textSize.options[index].textContent = label;
+  });
+  let savedSize = '1';
+  async function loadTextSize() {
+    try {
+      const reply = await Pebble.sendMessage('plugin', {type: 'getTextSize'});
+      if (![0, 1, 2].includes(reply.size)) throw new Error('Invalid text size');
+      textSize.value = savedSize = String(reply.size);
+      textSize.disabled = false;
+    } catch (_) {
+      sizeStatus.textContent = tr('Could not load text size.', '文字サイズを読み込めませんでした。');
+    }
+  }
+  textSize.onchange = async () => {
+    textSize.disabled = true;
+    try {
+      const reply = await Pebble.sendMessage('plugin', {type: 'setTextSize', size: Number(textSize.value)});
+      if (!reply.ok) throw new Error('Text size was not saved');
+      savedSize = textSize.value;
+      let applied = false;
+      if (Pebble.readyTargets().includes('pkjs')) {
+        try {
+          const update = await Pebble.sendMessage('pkjs', {type: 'textSizeChanged'});
+          applied = Boolean(update?.ok);
+        } catch (_) {}
+      }
+      sizeStatus.textContent = applied ? tr('Applied to watch.', 'ウォッチに反映しました。') :
+        tr('Saved. Applies when the watch app next connects.', '保存しました。次回ウォッチアプリとの接続時に反映します。');
+    } catch (_) {
+      textSize.value = savedSize;
+      sizeStatus.textContent = tr('Could not save text size.', '文字サイズを保存できませんでした。');
+    } finally {
+      textSize.disabled = false;
+    }
+  };
   let configured = false;
   async function run(operation) {
     pick.disabled = clear.disabled = true;
@@ -55,7 +105,10 @@
   });
   clear.onclick = () => run(() => configure({type: 'clear'}));
   Pebble.addEventListener('ready', event => {
-    if (event.target === 'plugin') run();
+    if (event.target === 'plugin') {
+      run();
+      loadTextSize();
+    }
   });
 </script>
 </html>

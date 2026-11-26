@@ -1,4 +1,5 @@
 import { splitUtf8 } from './wire.mjs';
+import { readTextSize } from './settings.mjs';
 
 const UUID = 'ea7456a1-9950-4e81-9a25-0c80505644b3';
 let queued;
@@ -58,6 +59,7 @@ async function serve(request) {
       Payload: chunks[index],
       Status: status,
       Stamp: cache?.stamp || 0,
+      TextSize: readTextSize(),
     });
   }
 }
@@ -81,7 +83,7 @@ async function drain() {
   }
 }
 
-Pebble.addEventListener('ready', () => send({ Hello: 1 }).catch(() => {}));
+Pebble.addEventListener('ready', () => send({ Hello: 1, TextSize: readTextSize() }).catch(() => {}));
 Pebble.addEventListener('appmessage', event => {
   const request = event.payload;
   if (!Number.isInteger(request?.Request) || ![0, 1, 2].includes(request.Page) ||
@@ -94,6 +96,11 @@ Pebble.addEventListener('configmessage', event => {
     reset = true;
     queued = null;
     drain();
+  }
+  if (event.data?.type === 'textSizeChanged') {
+    send({ TextSize: readTextSize() }).then(() => event.respond({ ok: true }),
+      () => event.respond({ ok: false }));
+    return;
   }
   event.respond({ ok: true });
 });

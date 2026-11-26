@@ -134,6 +134,11 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
     error: code => resolve({ok: false, code}),
   }));
   assert.equal((await invoke({ ticket: 'external' })).ok, false);
+  assert.equal((await configure({type: 'getTextSize'})).size, 1);
+  assert.equal((await configure({type: 'setTextSize', size: 2})).ok, true);
+  assert.equal((await configure({type: 'setTextSize', size: 9})).ok, false);
+  loadPlugin();
+  assert.equal((await configure({type: 'getTextSize'})).size, 2);
   assert.equal((await configure({type: 'set', id: 'chosen'})).ok, true);
   const listeners = new Map();
   const packets = [];
@@ -153,6 +158,9 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
       if (message.Packet + 1 === message.Count) complete();
     },
   } });
+  listeners.get('ready')();
+  assert.equal(packets.at(-1).Hello, 1);
+  assert.equal(packets.at(-1).TextSize, 2);
   async function request(id, refresh) {
     packets.length = 0;
     await new Promise(resolve => {
@@ -164,9 +172,17 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   const initial = await request(1, true);
   assert(initial.some(packet => packet.Status === 12));
   assert.equal(initial.at(-1).Status, 7);
+  assert.equal(initial.at(-1).TextSize, 2);
   assert.match(initial.map(packet => packet.Payload || '').join(''), /BTEST 日本語\n/);
   assert.equal(reads, 3);
   assert(retries > 1);
+  assert.equal((await configure({type: 'setTextSize', size: 0})).ok, true);
+  const pushed = await new Promise(respond => listeners.get('configmessage')({
+    data: {type: 'textSizeChanged'}, respond,
+  }));
+  assert.equal(pushed.ok, true);
+  assert.equal(packets.at(-1).TextSize, 0);
+  assert.equal(reads, 3);
   await request(2, true);
   assert.equal(reads, 4); // Only the malformed file needs to be read again.
   broken = true;
@@ -179,5 +195,6 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   assert.equal(backing.has('howm.cache'), false);
   assert.equal((await configure({type: 'clear'})).ok, true);
   assert.equal(backing.has('howm.folder'), false);
+  assert.equal((await configure({type: 'getTextSize'})).size, 0);
   assert.equal((await request(5, false)).at(-1).Status, 1);
 });
