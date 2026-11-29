@@ -20,7 +20,7 @@ function inline(tokens) {
   }).join('');
 }
 
-function markdownRows(text) {
+function markdownRows(lines) {
   const rows = [];
   const lists = [];
   let prefix = '';
@@ -28,7 +28,15 @@ function markdownRows(text) {
   let heading = false;
   let cell = null;
   let tableRow = null;
-  for (const token of markdown.parse(text, {})) {
+  let sourceLine = 0;
+  function preserveBlanksBefore(end) {
+    while (sourceLine < end) {
+      if (/^[ \t]*$/.test(lines[sourceLine])) rows.push('N');
+      sourceLine++;
+    }
+  }
+  for (const token of markdown.parse(lines.join('\n'), {})) {
+    if (token.map) preserveBlanksBefore(token.map[0]);
     switch (token.type) {
       case 'heading_open': heading = true; break;
       case 'heading_close': heading = false; break;
@@ -52,7 +60,8 @@ function markdownRows(text) {
       case 'tr_close': rows.push('N' + tableRow.join(' | ')); break;
       case 'fence':
       case 'code_block':
-        token.content.replace(/\n$/, '').split('\n').forEach(line => rows.push('C' + line));
+        token.content.replace(/\n$/, '').split('\n').forEach(line => rows.push('C' + (line.trim() ? line : '')));
+        sourceLine = token.map[1];
         break;
       case 'hr': rows.push('S'); break;
       case 'inline': {
@@ -75,15 +84,20 @@ function markdownRows(text) {
       }
     }
   }
+  preserveBlanksBefore(lines.length);
   return rows;
 }
 
 export function parseFile(path, source, modified) {
   const uri = path.map(encodeURIComponent).join('/');
-  return parseNotes(uri, source, modified).map(note => {
+  const notes = parseNotes(uri, source, modified);
+  return notes.map((note, index) => {
     const omitHeading = /^ {0,3}#(?:[ \t]+|$)/.test(note.lines[0]);
     const parsedTitle = compact(inline(markdown.parseInline(note.title, {})[0]?.children || []).replaceAll('\n', ' '));
-    const rows = markdownRows(note.lines.slice(omitHeading ? 1 : 0).join('\n'));
+    const body = note.lines.slice(omitHeading ? 1 : 0);
+    // split() leaves an empty element after the file’s final newline.
+    if (index === notes.length - 1 && body.at(-1) === '') body.pop();
+    const rows = markdownRows(body);
     const reminders = note.reminders.map(reminder => ({
       ...reminder,
       time: / (\d\d:\d\d)\]/.exec(note.lines[reminder.line - note.startLine]

@@ -80,8 +80,9 @@ static int rows(Page *page, int width, int viewport, GContext *ctx) {
       continue;
     }
     GFont font = row_font(style);
-    int height = length ? graphics_text_layout_get_content_size(
-        row, font, GRect(0, 0, width, 4096), GTextOverflowModeWordWrap, GTextAlignmentLeft).h + 2 : 8;
+    int height = graphics_text_layout_get_content_size(
+        length ? row : "A", font, GRect(0, 0, width, 4096), GTextOverflowModeWordWrap, GTextAlignmentLeft).h + 2;
+    if (!length) height = (height + 1) / 2;
     if (ctx && length && draw_y + height > 0 && draw_y < viewport) {
       graphics_context_set_text_color(ctx, style == 'E' ? PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorBlack) : GColorBlack);
       graphics_draw_text(ctx, row, font, GRect(left, draw_y, width, height),

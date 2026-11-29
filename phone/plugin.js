@@ -7,6 +7,7 @@ const TICKET = 'howm.ticket';
 const CACHE = 'howm.cache';
 const STAGING = 'howm.staging';
 const REVISION = 'howm.revision';
+const ROW_FORMAT = 2;
 const DAY = 'howm.day';
 
 function invalidate() {
@@ -44,7 +45,7 @@ async function configure(message) {
 }
 
 async function scan(folder, previous, now, staging) {
-  const work = staging || { manifest: {}, after: [], errors: 0, invalid: 0 };
+  const work = staging || { rowFormat: ROW_FORMAT, manifest: {}, after: [], errors: 0, invalid: 0 };
   const keepDirectory = path => {
     work.errors++;
     const prefix = JSON.stringify(path).slice(0, -1) + ',';
@@ -64,14 +65,14 @@ async function scan(folder, previous, now, staging) {
         if (old) work.manifest[key] = old;
         continue;
       }
-      if (old && file.lastModified > 0 && old.modified === file.lastModified && old.size === file.size) {
+      if (old?.rowFormat === ROW_FORMAT && file.lastModified > 0 && old.modified === file.lastModified && old.size === file.size) {
         work.manifest[key] = old;
         continue;
       }
       const source = await readUtf8(file);
       if (source.includes('\0')) throw new URIError('Invalid text');
       const modified = Number(file.lastModified) || 0;
-      work.manifest[key] = { modified, size: file.size, notes: parseFile(path, source, modified) };
+      work.manifest[key] = { rowFormat: ROW_FORMAT, modified, size: file.size, notes: parseFile(path, source, modified) };
     } catch (error) {
       if (accessError(error) === 2) throw error;
       if (error instanceof URIError) work.invalid++;
@@ -84,6 +85,7 @@ async function scan(folder, previous, now, staging) {
   return {
     status: errors ? 6 : invalid ? 7 : 0,
     cache: {
+      rowFormat: ROW_FORMAT,
       manifest,
       stamp: Math.floor(now.getTime() / 1000),
       pages: makePages(manifest, now),
@@ -112,8 +114,9 @@ async function refresh(args) {
       return 2;
     }
     const previous = JSON.parse(localStorage.getItem(CACHE) || 'null');
-    const staging = args.refresh ? null : JSON.parse(localStorage.getItem(STAGING) || 'null');
-    if (!args.refresh && !staging && previous && localStorage.getItem(DAY) === day) {
+    const saved = args.refresh ? null : JSON.parse(localStorage.getItem(STAGING) || 'null');
+    const staging = saved?.rowFormat === ROW_FORMAT ? saved : null;
+    if (!args.refresh && !staging && previous?.rowFormat === ROW_FORMAT && localStorage.getItem(DAY) === day) {
       if (Date.now() - previous.stamp * 1000 < 300000) return previous.status;
       return previous.status || 8;
     }

@@ -38,6 +38,15 @@ test('renders Markdown and applies upstream Howm reminder rules', () => {
     'B2026-11-27\nN09:15  morning\nN15:00  afternoon\nB2026-12-25\nNdeadline\n');
 });
 
+test('preserves each memo blank line through Markdown parsing and transfer', () => {
+  const source = ['# Memo', '', 'one', 'two', '', '  ', '- first', '', '- second',
+    '', '~~~', 'code', '', 'more', '~~~', '', '# Next', 'end', ''].join('\r\n');
+  const notes = parseFile(['notes.md'], source, 0);
+  const [memo] = makePages({ file: { notes } }, today);
+  assert.equal(memo.join(''), ['BMemo', 'N', 'None', 'Ntwo', 'N', 'N', 'N• first',
+    'N', 'N• second', 'N', 'Ccode', 'C', 'Cmore', 'N', 'S', 'BNext', 'Nend', ''].join('\n'));
+});
+
 test('keeps large archives and UTF-8 rows within the watch allocation', () => {
   const corpus = {};
   for (let index = 0; index < 3000; index++) {
