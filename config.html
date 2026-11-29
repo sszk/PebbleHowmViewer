@@ -24,6 +24,15 @@
   </select>
   <p id="size-status" role="status"></p>
 </section>
+<section>
+  <label id="startup-label" for="startup-page">Show on launch</label>
+  <select id="startup-page" disabled>
+    <option value="0">Memo</option>
+    <option value="1">Todo</option>
+    <option value="2">Schedule</option>
+  </select>
+  <p id="startup-status" role="status"></p>
+</section>
 <script>
   const ja = /^ja\b/i.test(navigator.language);
   document.documentElement.lang = ja ? 'ja' : 'en';
@@ -74,6 +83,40 @@
       textSize.disabled = false;
     }
   };
+  const startupPage = document.getElementById('startup-page');
+  const startupStatus = document.getElementById('startup-status');
+  document.getElementById('startup-label').textContent = tr('Show on launch', '起動時に表示する画面');
+  if (ja) ['メモ', 'Todo', 'スケジュール'].forEach((label, index) => {
+    startupPage.options[index].textContent = label;
+  });
+  let savedPage = '0';
+  async function loadStartupPage() {
+    try {
+      const reply = await Pebble.sendMessage('plugin', {type: 'getStartupPage'});
+      if (![0, 1, 2].includes(reply.page)) throw new Error('Invalid startup page');
+      startupPage.value = savedPage = String(reply.page);
+      startupPage.disabled = false;
+    } catch (_) {
+      startupStatus.textContent = tr('Could not load startup page.', '起動画面を読み込めませんでした。');
+    }
+  }
+  startupPage.onchange = async () => {
+    startupPage.disabled = true;
+    try {
+      const reply = await Pebble.sendMessage('plugin', {type: 'setStartupPage', page: Number(startupPage.value)});
+      if (!reply.ok) throw new Error('Startup page was not saved');
+      savedPage = startupPage.value;
+      try {
+        if (Pebble.readyTargets().includes('pkjs')) await Pebble.sendMessage('pkjs', {type: 'startupPageChanged'});
+      } catch (_) {}
+      startupStatus.textContent = tr('Saved for the next launch.', '保存しました。次回の起動時に反映します。');
+    } catch (_) {
+      startupPage.value = savedPage;
+      startupStatus.textContent = tr('Could not save startup page.', '起動画面を保存できませんでした。');
+    } finally {
+      startupPage.disabled = false;
+    }
+  };
   let configured = false;
   async function run(operation) {
     pick.disabled = clear.disabled = true;
@@ -108,6 +151,7 @@
     if (event.target === 'plugin') {
       run();
       loadTextSize();
+      loadStartupPage();
     }
   });
 </script>

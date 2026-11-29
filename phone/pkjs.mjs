@@ -1,5 +1,5 @@
 import { splitUtf8 } from './wire.mjs';
-import { readTextSize } from './settings.mjs';
+import { readTextSize, readStartupPage } from './settings.mjs';
 
 const UUID = 'ea7456a1-9950-4e81-9a25-0c80505644b3';
 let queued;
@@ -60,6 +60,7 @@ async function serve(request) {
       Status: status,
       Stamp: cache?.stamp || 0,
       TextSize: readTextSize(),
+      StartupPage: readStartupPage(),
     });
   }
 }
@@ -83,7 +84,7 @@ async function drain() {
   }
 }
 
-Pebble.addEventListener('ready', () => send({ Hello: 1, TextSize: readTextSize() }).catch(() => {}));
+Pebble.addEventListener('ready', () => send({ Hello: 1, TextSize: readTextSize(), StartupPage: readStartupPage() }).catch(() => {}));
 Pebble.addEventListener('appmessage', event => {
   const request = event.payload;
   if (!Number.isInteger(request?.Request) || ![0, 1, 2].includes(request.Page) ||
@@ -97,8 +98,9 @@ Pebble.addEventListener('configmessage', event => {
     queued = null;
     drain();
   }
-  if (event.data?.type === 'textSizeChanged') {
-    send({ TextSize: readTextSize() }).then(() => event.respond({ ok: true }),
+  if (['textSizeChanged', 'startupPageChanged'].includes(event.data?.type)) {
+    const update = event.data.type === 'textSizeChanged' ? { TextSize: readTextSize() } : { StartupPage: readStartupPage() };
+    send(update).then(() => event.respond({ ok: true }),
       () => event.respond({ ok: false }));
     return;
   }

@@ -142,6 +142,13 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
     ok: reply => resolve({ok: true, ...reply}),
     error: code => resolve({ok: false, code}),
   }));
+  assert.equal((await configure({type: 'getStartupPage'})).page, 0);
+  for (const page of [0, 1, 2]) {
+    assert.equal((await configure({type: 'setStartupPage', page})).ok, true);
+    loadPlugin();
+    assert.equal((await configure({type: 'getStartupPage'})).page, page);
+  }
+  assert.equal((await configure({type: 'setStartupPage', page: 3})).ok, false);
   assert.equal((await invoke({ ticket: 'external' })).ok, false);
   assert.equal((await configure({type: 'getTextSize'})).size, 1);
   assert.equal((await configure({type: 'setTextSize', size: 2})).ok, true);
@@ -169,6 +176,7 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   } });
   listeners.get('ready')();
   assert.equal(packets.at(-1).Hello, 1);
+  assert.equal(packets.at(-1).StartupPage, 2);
   assert.equal(packets.at(-1).TextSize, 2);
   async function request(id, refresh) {
     packets.length = 0;
@@ -181,6 +189,13 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   const initial = await request(1, true);
   assert(initial.some(packet => packet.Status === 12));
   assert.equal(initial.at(-1).Status, 7);
+  assert.equal(initial.at(-1).StartupPage, 2);
+  assert.equal((await configure({type: 'setStartupPage', page: 1})).ok, true);
+  const startupUpdate = await new Promise(respond => listeners.get('configmessage')({
+    data: {type: 'startupPageChanged'}, respond,
+  }));
+  assert.equal(startupUpdate.ok, true);
+  assert.equal(packets.at(-1).StartupPage, 1);
   assert.equal(initial.at(-1).TextSize, 2);
   assert.match(initial.map(packet => packet.Payload || '').join(''), /BTEST 日本語\n/);
   assert.equal(reads, 3);

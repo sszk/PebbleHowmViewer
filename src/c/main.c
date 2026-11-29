@@ -3,7 +3,7 @@
 
 enum { PAGES = 3, BLOCK_SIZE = 951, ROW_SIZE = 201, HEADER = 42 };
 enum { TEXT_STANDARD, TEXT_LARGE, TEXT_EXTRA_LARGE, TEXT_SIZE_COUNT };
-enum { PERSIST_TEXT_SIZE = 1 };
+enum { PERSIST_TEXT_SIZE = 1, PERSIST_STARTUP_PAGE };
 
 typedef struct {
   char text[BLOCK_SIZE];
@@ -14,7 +14,8 @@ typedef struct {
 static Window *window;
 static Layer *header, *content;
 static Page pages[PAGES];
-static int tab, target_block;
+static int tab, target_block, startup_page;
+static bool starting = true;
 static int text_size = TEXT_LARGE;
 static bool pending, refresh, bottom, opened;
 static uint32_t request_id;
@@ -234,7 +235,25 @@ static void inbox(DictionaryIterator *message, void *context) {
     fetch(0, true, false);
     return;
   }
-  if (dict_find(message, MESSAGE_KEY_Hello)) {
+  bool hello = dict_find(message, MESSAGE_KEY_Hello) != NULL;
+  int preferred;
+  if (number(message, MESSAGE_KEY_StartupPage, &preferred) && preferred >= 0 && preferred < PAGES) {
+    int request;
+    bool reply = number(message, MESSAGE_KEY_Request, &request);
+    if (reply && (!pending || (uint32_t)request != request_id)) return;
+    if (preferred != startup_page) {
+      startup_page = preferred;
+      persist_write_int(PERSIST_STARTUP_PAGE, preferred);
+    }
+    bool switch_page = starting && (hello || reply) && tab != preferred;
+    starting = false;
+    if (switch_page) {
+      tab = preferred;
+      fetch(0, true, false);
+      return;
+    }
+  }
+  if (hello) {
     fetch(pages[tab].block, true, false);
     return;
   }
@@ -287,6 +306,7 @@ static void inbox(DictionaryIterator *message, void *context) {
 }
 
 static void scroll(int direction) {
+  starting = false;
   Page *page = &pages[tab];
   int max = max_offset(page);
   if (direction > 0 && page->offset < max) {
@@ -305,11 +325,12 @@ static void up(ClickRecognizerRef ref, void *ctx) { scroll(-1); }
 static void down(ClickRecognizerRef ref, void *ctx) { scroll(1); }
 
 static void next(ClickRecognizerRef ref, void *ctx) {
+  starting = false;
   tab = (tab + 1) % PAGES;
   fetch(pages[tab].block, false, false);
 }
 
-static void reload_data(ClickRecognizerRef ref, void *ctx) { fetch(0, true, false); }
+static void reload_data(ClickRecognizerRef ref, void *ctx) { starting = false; fetch(0, true, false); }
 
 static void clicks(void *context) {
   window_single_repeating_click_subscribe(BUTTON_ID_UP, 120, up);
@@ -323,6 +344,8 @@ int main(void) {
     int saved_size = persist_read_int(PERSIST_TEXT_SIZE);
     if (valid_text_size(saved_size)) text_size = saved_size;
   }
+  int preferred = persist_read_int(PERSIST_STARTUP_PAGE);
+  if (preferred >= 0 && preferred < PAGES) tab = startup_page = preferred;
   window = window_create();
   window_set_background_color(window, GColorWhite);
   window_set_click_config_provider(window, clicks);
