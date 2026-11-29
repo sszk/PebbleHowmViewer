@@ -88,7 +88,7 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   let broken = false;
   let retries = 0;
   class Clock extends Date {
-    constructor() { super(time); }
+    constructor(...args) { super(...(args.length ? args : [time])); }
     static now() { return time; }
   }
   const file = (bytes, modified) => ({
@@ -110,14 +110,15 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
     queryPermission: async () => granted ? 'granted' : 'denied',
     async *entries() { yield* children; },
   });
+  const nestedFiles = [
+    ['other.MD', file(Buffer.from('# Next'), +today - 2000)],
+    ['日本語.md', file(Buffer.from('# TEST 日本語\n' + '本文🙂'.repeat(90)), +today)],
+    ['invalid.md', file(Buffer.from([0xc3, 0x28]), +today)],
+  ];
   const folder = directory([
     ['.hidden.md', file(Buffer.from('# Hidden'), +today)],
     ['plain.txt', file(Buffer.from('# Ignored'), +today)],
-    ['nested', directory([
-      ['other.MD', file(Buffer.from('# Next'), +today - 2000)],
-      ['日本語.md', file(Buffer.from('# TEST 日本語\n' + '本文🙂'.repeat(90)), +today)],
-      ['invalid.md', file(Buffer.from([0xc3, 0x28]), +today)],
-    ])],
+    ['nested', directory(nestedFiles)],
   ]);
   const grants = [{ id: 'chosen', kind: 'directory', name: 'Howm', mode: 'read' }];
   let config;
@@ -178,11 +179,11 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   assert.equal(packets.at(-1).Hello, 1);
   assert.equal(packets.at(-1).StartupPage, 2);
   assert.equal(packets.at(-1).TextSize, 2);
-  async function request(id, refresh) {
+  async function request(id, refresh, page = 0) {
     packets.length = 0;
     await new Promise(resolve => {
       complete = resolve;
-      listeners.get('appmessage')({payload: {Request: id, Page: 0, Block: 0, Refresh: refresh}});
+      listeners.get('appmessage')({payload: {Request: id, Page: page, Block: 0, Refresh: refresh}});
     });
     return packets.slice();
   }
@@ -209,6 +210,11 @@ test('runs the bundled plugin and PKJS with a recursive folder grant and revokes
   assert.equal(reads, 3);
   await request(2, true);
   assert.equal(reads, 4); // Only the malformed file needs to be read again.
+  assert.equal((await request(20, false, 1)).at(-1).Payload, '');
+  nestedFiles.push(['deadline.md', file(Buffer.from('[2026-11-30]! 注文(55%割引)'), time)]);
+  time += 300000;
+  const todo = await request(21, false, 1);
+  assert.equal(todo.map(packet => packet.Payload || '').join(''), 'N2026-11-30  注文(55%割引)\n');
   broken = true;
   assert.equal((await request(3, true)).at(-1).Status, 6);
   broken = false;

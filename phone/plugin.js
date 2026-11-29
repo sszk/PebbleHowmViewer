@@ -118,9 +118,9 @@ async function refresh(args) {
     const previous = JSON.parse(localStorage.getItem(CACHE) || 'null');
     const saved = args.refresh ? null : JSON.parse(localStorage.getItem(STAGING) || 'null');
     const staging = saved?.rowFormat === ROW_FORMAT ? saved : null;
-    if (!args.refresh && !staging && previous?.rowFormat === ROW_FORMAT && localStorage.getItem(DAY) === day) {
-      if (Date.now() - previous.stamp * 1000 < 300000) return previous.status;
-      return previous.status || 8;
+    if (!args.refresh && !staging && previous?.rowFormat === ROW_FORMAT && localStorage.getItem(DAY) === day &&
+        now.getTime() - previous.stamp * 1000 < 300000) {
+      return previous.status;
     }
     const result = await scan(folder, previous, now, staging);
     const stillAllowed = await folder.queryPermission() === 'granted';
